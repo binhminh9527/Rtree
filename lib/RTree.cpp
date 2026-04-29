@@ -1,4 +1,8 @@
 #include "RTree.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
 #include <limits>
 
 RTree::RTree(int maxEntries)
@@ -71,14 +75,12 @@ Node* RTree::PickLeastEnlargement(Node* node, const Rect& bound) const {
     return best;
 }
 
-void RTree::AdjustTree(Node* node, Node* splitNode) {
+void RTree::AdjustTree(Node* node, Node*& splitNode) {
     while (node != m_root) {
         Node* parent = node->GetParent();
 
-        // recompute and check if bound changed
+        // capture parent's bound BEFORE any modifications this iteration
         Rect oldBound = parent->GetBound();
-        parent->RecomputeBounds();
-        bool boundChanged = !(parent->GetBound() == oldBound);
 
         if (splitNode != nullptr) {
             splitNode->SetParent(parent);
@@ -89,6 +91,11 @@ void RTree::AdjustTree(Node* node, Node* splitNode) {
                 splitNode = nullptr;
             }
         }
+
+        // recompute bounds after potentially adding splitNode and after node's
+        // own entries may have changed (e.g., node shrank after a lower split)
+        parent->RecomputeBounds();
+        bool boundChanged = !(parent->GetBound() == oldBound);
 
         // if bound didn't change and no split, no need to go further up
         if (!boundChanged && splitNode == nullptr) break;
@@ -251,6 +258,13 @@ void RTree::Remove(const Rect& bound, int dataIndex) {
     Node* leaf = FindLeaf(m_root, bound, dataIndex);
     if (leaf == nullptr) return;
 
+    if (leaf->IsLeaf()) {
+        delete m_root;
+        m_root = new Node(m_maxEntries, false, nullptr);
+        m_size--;
+        return;
+    }
+
     // find and remove the entry
     for (int i = 0; i < leaf->GetNumEntries(); i++) {
         Node* entry = leaf->GetEntry(i);
@@ -276,6 +290,13 @@ void RTree::Remove(const Rect& bound, int dataIndex) {
 }
 
 Node* RTree::FindLeaf(Node* node, const Rect& bound, int dataIndex) {
+    if (node->IsLeaf()) {
+        if (node->GetDataIndex() == dataIndex && node->GetBound().Overlap(bound)) {
+            return node;
+        }
+        return nullptr;
+    }
+
     if (IsLeafLevel(node)) {
         for (int i = 0; i < node->GetNumEntries(); i++) {
             Node* entry = node->GetEntry(i);
@@ -298,39 +319,50 @@ Node* RTree::FindLeaf(Node* node, const Rect& bound, int dataIndex) {
 }
 
 void RTree::CondenseTree(Node* node) {
-    std::vector<Node*> reinsert;
+    std::vector<Node*> orphanedSubtrees;
 
     while (node != m_root) {
         Node* parent = node->GetParent();
 
         if (node->GetNumEntries() < node->GetMinEntries()) {
-            // remove from parent, collect entries for reinsertion
             int idx = parent->FindEntry(node);
             parent->RemoveEntry(idx);
-
-            for (int i = 0; i < node->GetNumEntries(); i++) {
-                reinsert.push_back(node->GetEntry(i));
-            }
-            node->Clear();
-            delete node;
+            orphanedSubtrees.push_back(node);
         } else {
-            // just recompute bounds
             node->RecomputeBounds();
         }
 
         node = parent;
     }
 
-    // reinsert orphaned leaf entries
-    for (Node* entry : reinsert) {
-        Insert(entry->GetBound(), entry->GetDataIndex());
-        delete entry;
+    // root's own bounds may be stale after children were removed or recomputed
+    m_root->RecomputeBounds();
+
+    // Reinsert all leaf entries from orphaned subtrees.
+    // Collect leaves first so we know the exact count.
+    std::vector<std::pair<Rect, int>> leavesToReinsert;
+    std::function<void(Node*)> collectLeaves = [&](Node* n) {
+        if (n->IsLeaf()) {
+            leavesToReinsert.emplace_back(n->GetBound(), n->GetDataIndex());
+            return;
+        }
+        for (int i = 0; i < n->GetNumEntries(); i++)
+            collectLeaves(n->GetEntry(i));
+    };
+    for (Node* subtree : orphanedSubtrees) {
+        collectLeaves(subtree);
+        DeleteTree(subtree);
     }
+
+    // Insert() increments m_size for each leaf, but these were already counted.
+    for (auto& [bound, idx] : leavesToReinsert)
+        Insert(bound, idx);
+    m_size -= static_cast<int>(leavesToReinsert.size());
 }
 
 
 // Bulk load using STR algorithm
-void RTree::BulkLoad(std::vector<std::pair<Rect, int>>& data) {
+void RTree::BulkLoad(std::vector<Rect>& data) {
     if (data.empty()) return;
 
     // clean up existing tree
@@ -342,7 +374,7 @@ void RTree::BulkLoad(std::vector<std::pair<Rect, int>>& data) {
     m_root->SetParent(nullptr);
 }
 
-Node* RTree::STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end) {
+Node* RTree::STRLoad(std::vector<Rect>& data, int start, int end) {
     int count = end - start;
 
     // base case: fits in a single leaf-level node
@@ -350,8 +382,8 @@ Node* RTree::STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end
         Node* node = new Node(m_maxEntries, false, nullptr);
         for (int i = start; i < end; i++) {
             Node* entry = new Node(m_maxEntries, true, node);
-            entry->SetBound(data[i].first);
-            entry->SetDataIndex(data[i].second);
+            entry->SetBound(data[i]);
+            entry->SetDataIndex(i);
             node->AddEntry(entry);
         }
         return node;
@@ -368,8 +400,8 @@ Node* RTree::STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end
 
     // sort by X center
     std::sort(data.begin() + start, data.begin() + end,
-        [](const std::pair<Rect, int>& a, const std::pair<Rect, int>& b) {
-            return a.first.CenterX() < b.first.CenterX();
+        [](const Rect& a, const Rect& b) {
+            return a.CentreX() < b.CentreX();
         });
 
     // build leaf level nodes
@@ -380,8 +412,8 @@ Node* RTree::STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end
 
         // sort slice by Y center
         std::sort(data.begin() + s, data.begin() + sliceEnd,
-            [](const std::pair<Rect, int>& a, const std::pair<Rect, int>& b) {
-                return a.first.CenterY() < b.first.CenterY();
+            [](const Rect& a, const Rect& b) {
+                return a.CentreY() < b.CentreY();
             });
 
         // pack into leaf nodes
@@ -391,8 +423,8 @@ Node* RTree::STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end
 
             for (int j = i; j < nodeEnd; j++) {
                 Node* entry = new Node(m_maxEntries, true, node);
-                entry->SetBound(data[j].first);
-                entry->SetDataIndex(data[j].second);
+                entry->SetBound(data[j]);
+                entry->SetDataIndex(j);
                 node->AddEntry(entry);
             }
             levelNodes.push_back(node);
@@ -410,7 +442,7 @@ Node* RTree::STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end
         // sort by X center of bound
         std::sort(levelNodes.begin(), levelNodes.end(),
             [](Node* a, Node* b) {
-                return a->GetBound().CenterX() < b->GetBound().CenterX();
+                return a->GetBound().CentreX() < b->GetBound().CentreX();
             });
 
         for (int s = 0; s < (int)levelNodes.size(); s += pSliceSize) {
@@ -419,7 +451,7 @@ Node* RTree::STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end
             // sort slice by Y center
             std::sort(levelNodes.begin() + s, levelNodes.begin() + sliceEnd,
                 [](Node* a, Node* b) {
-                    return a->GetBound().CenterY() < b->GetBound().CenterY();
+                    return a->GetBound().CentreY() < b->GetBound().CentreY();
                 });
 
             for (int i = s; i < sliceEnd; i += m_maxEntries) {

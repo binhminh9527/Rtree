@@ -64,6 +64,7 @@ bool Node::AddEntry(Node *e) {
         return false;
     
     m_entries[m_numEntries++] = e;
+    e->SetParent(this);
     
     ExpandBounds(e->GetBound());
     

@@ -19,14 +19,15 @@ public:
     void             Insert(const Rect& bound, int dataIndex);
     void             Remove(const Rect& bound, int dataIndex);
     std::vector<int> Search(const Rect& bound) const;
-    void             BulkLoad(std::vector<std::pair<Rect, int>>& data);
+    void             BulkLoad(std::vector<Rect>& data);
     int              Size() const;
+    Node*            GetRoot() const { return m_root; }
 
 private:
     // insert
     Node* ChooseLeaf(const Rect& bound);
     Node* SplitNode(Node* node, Node* entry);
-    void  AdjustTree(Node* n, Node* nn);
+    void  AdjustTree(Node* n, Node*& nn);
 
     // remove
     Node* FindLeaf(Node* node, const Rect& bound, int dataIndex);
@@ -36,7 +37,7 @@ private:
     void  SearchNode(Node* node, const Rect& bound, std::vector<int>& results) const;
 
     // bulk load
-    Node* STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end);
+    Node* STRLoad(std::vector<Rect>& data, int start, int end);
 
     // utils
     bool  IsLeafLevel(Node* node)                          const;

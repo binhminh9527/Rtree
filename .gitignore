@@ -1,2 +1,4 @@
 build/
 rtree.bin
+build-coverage/
+coverage-report/
