@@ -29,6 +29,7 @@ public:
     double Overlap(const Rect& other) const;
     double CentreX() const;
     double CentreY() const;
+    bool operator==(const Rect& other) const;
     friend Rect MultipleMerged(Node* entries[], int numEntries);
 
 };

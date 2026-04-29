@@ -52,6 +52,10 @@ double Rect::CentreY() const {
     return (minY + maxY) / 2.0;
 }
 
+bool Rect::operator==(const Rect& other) const {
+    return minX == other.minX && minY == other.minY &&
+        maxX == other.maxX && maxY == other.maxY;
+}
 
 Rect MultipleMerged(Node* entries[], int numEntries) {
     if (numEntries == 0) return Rect();

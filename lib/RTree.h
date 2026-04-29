@@ -7,25 +7,43 @@
 #include "Rect.h"
 #include "Node.h"
 
+#pragma once
+#include "Node.h"
+#include <vector>
+
 class RTree {
 public:
+    explicit RTree(int maxEntries = 9);
+    ~RTree();
 
-    explicit RTree(std::size_t maxEntries = 8, std::size_t minEntries = 4) 
-            : root(nullptr), m_maxEntries(maxEntries), m_minEntries(minEntries) {} ;
-    RTree(const std::vector<Rect>& bulkRects, std::size_t maxEntries = 8, std::size_t minEntries = 4);
+    void             Insert(const Rect& bound, int dataIndex);
+    void             Remove(const Rect& bound, int dataIndex);
+    std::vector<int> Search(const Rect& bound) const;
+    void             BulkLoad(std::vector<std::pair<Rect, int>>& data);
+    int              Size() const;
 
-    void insert(const Rect& rect);
-    std::vector<Rect> search(const Rect& query) const;
-
-
-    std::size_t size() const noexcept;
-    void clear();
 private:
-    Node* root;
-    std::size_t m_maxEntries;
-    std::size_t m_minEntries;
+    // insert
+    Node* ChooseLeaf(const Rect& bound);
+    Node* SplitNode(Node* node, Node* entry);
+    void  AdjustTree(Node* n, Node* nn);
 
-    void insert(Node* node, const Rect& rect);
-    void split(Node* node);
+    // remove
+    Node* FindLeaf(Node* node, const Rect& bound, int dataIndex);
+    void  CondenseTree(Node* node);
 
+    // search
+    void  SearchNode(Node* node, const Rect& bound, std::vector<int>& results) const;
+
+    // bulk load
+    Node* STRLoad(std::vector<std::pair<Rect, int>>& data, int start, int end);
+
+    // utils
+    bool  IsLeafLevel(Node* node)                          const;
+    Node* PickLeastEnlargement(Node* node, const Rect& bound) const;
+    void  DeleteTree(Node* node);
+
+    Node* m_root;
+    int   m_maxEntries;
+    int   m_size;
 };
